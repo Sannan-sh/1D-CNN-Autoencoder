@@ -6,6 +6,8 @@ We wanted to see how much of a voice recording we could still understand if some
 
 We compared it with PCA, MP3 and Opus. We also trained the same autoencoder twice at 8 kbps, once with channel noise and once without it, to see how much difference that made.
 
+[Results](#results) | [How to run it](#how-to-run-it) | [Project report](report_final.pdf)
+
 ## Listen to the difference
 
 You can skip the setup and open the WAV files in [results/demo](results/demo). Start with [the original recording](results/demo/clip0_original.wav), then listen to the same clip at 8 kbps with 4 dB of channel SNR.
@@ -23,6 +25,117 @@ You can skip the setup and open the WAV files in [results/demo](results/demo). S
 We let the model learn to reconstruct speech first. After 10% of training we start rounding each value to one of 16 levels. After 25% we start introducing channel errors.
 
 The model is in [model.py](aecodec/model.py) and the bit flips are simulated in [channel.py](aecodec/channel.py).
+
+## Results
+
+**At 8 kbps, Opus scored highest on clean speech. Our autoencoder kept more of the speech understandable as the channel got worse.** With AWGN at 4 dB, Opus dropped from 0.95 to 0.24 on the speech intelligibility test, while our autoencoder went from 0.76 to 0.75.
+
+We used the same 100 three-second clips from LibriSpeech `test-clean` for every codec. None of these speakers were in the training set. The graphs show AWGN on the left and Rayleigh fading on the right. Moving right means fewer errors, and the last point is the clean channel.
+
+![PESQ, STOI and output SNR at 8 kbps for AWGN and Rayleigh fading](results/figures/quality_vs_snr_8kbps.png)
+
+### How much speech was still understandable?
+
+STOI estimates speech intelligibility. Higher is better. AE stands for autoencoder, and the numbers in the column headings are channel SNR in dB. Both tables below are for 8 kbps.
+
+| Codec | Clean | AWGN 8 | AWGN 6 | AWGN 4 | AWGN 0 | Rayleigh 15 | Rayleigh 10 | Rayleigh 0 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| AE with noise training | 0.76 | 0.76 | 0.76 | **0.75** | **0.69** | **0.75** | **0.73** | **0.63** |
+| AE without noise training | 0.80 | 0.79 | **0.77** | 0.71 | 0.56 | 0.73 | 0.67 | 0.48 |
+| PCA | 0.69 | 0.68 | 0.65 | 0.58 | 0.44 | 0.61 | 0.54 | 0.38 |
+| MP3 | 0.86 | 0.71 | 0.23 | 0.05 | 0.00 | 0.08 | 0.03 | 0.00 |
+| Opus | **0.95** | **0.90** | 0.55 | 0.24 | 0.11 | 0.34 | 0.17 | 0.08 |
+
+The two AE rows show what training with noise changed. On a clean channel we lost about 0.04 STOI. With Rayleigh fading at 0 dB we gained 0.15. Even with that gain, you can still hear distortion in the [recordings](results/demo).
+
+### How close was the output to the original?
+
+Output SNR compares the original speech with the reconstruction error. Higher is better. A negative value means the error had more energy than the original signal.
+
+| Codec | Clean | AWGN 8 | AWGN 6 | AWGN 4 | AWGN 0 | Rayleigh 15 | Rayleigh 10 | Rayleigh 0 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| AE with noise training | 6.48 | 6.48 | 6.38 | **5.94** | **3.83** | **6.14** | **5.51** | **2.27** |
+| AE without noise training | 7.61 | **7.57** | **7.01** | 5.18 | 0.20 | 5.93 | 3.82 | -2.05 |
+| PCA | 5.40 | 5.35 | 4.92 | 3.40 | -0.91 | 4.01 | 2.27 | -2.85 |
+| MP3 | **10.48** | 5.94 | -1.98 | -2.88 | -0.41 | -2.97 | -2.71 | 0.00 |
+| Opus | 6.11 | 3.75 | -3.90 | -7.09 | -8.90 | -6.16 | -8.05 | -8.27 |
+
+At 0 dB with Rayleigh fading, training with noise took the output SNR from -2.05 dB to 2.27 dB. The architecture and bitrate stayed the same.
+
+### Sound quality at different bitrates
+
+PESQ estimates how good the audio sounds. Our target was above 3.0 at 8 kbps. On a clean channel the noise-trained AE scored 1.29, PCA scored 1.32, MP3 scored 1.50 and Opus scored 2.66. We missed that target even though the words were often still understandable.
+
+![PESQ at 4, 8 and 16 kbps on clean, AWGN and Rayleigh channels](results/figures/pesq_vs_bitrate.png)
+
+The spectrogram below shows where the model struggled. Most of the energy it recovered was below 1 kHz. Compare the upper frequencies in the original clip with the autoencoder output.
+
+![Spectrograms of the original and decoded speech at 8 kbps](results/figures/spectrograms_8kbps.png)
+
+<details>
+<summary>See the full results at 4 and 16 kbps</summary>
+
+MP3 starts at 8 kbps in our setup, so the 4 kbps graph includes its 8 kbps result for reference.
+
+![Speech quality and intelligibility at 4 kbps](results/figures/quality_vs_snr_4kbps.png)
+
+![Speech quality and intelligibility at 16 kbps](results/figures/quality_vs_snr_16kbps.png)
+
+</details>
+
+### Reconstruction error on a clean channel
+
+We also tested the AE and PCA on 2,000 one-second clips. Lower MSE and RMSE mean smaller sample errors. Here we calculated SNR across the whole set, which is why it differs from the average over the 100 longer clips above.
+
+| Model | kbps | MSE | RMSE | Output SNR (dB) |
+|---|---:|---:|---:|---:|
+| AE with noise training | 4 | 0.00511 | 0.0715 | 4.08 |
+| PCA | 4 | 0.00554 | 0.0744 | 3.73 |
+| AE with noise training | 8 | 0.00302 | 0.0550 | 6.36 |
+| AE without noise training | 8 | 0.00242 | 0.0492 | 7.32 |
+| PCA | 8 | 0.00376 | 0.0613 | 5.42 |
+| AE with noise training | 16 | 0.00235 | 0.0485 | 7.45 |
+| PCA | 16 | 0.00304 | 0.0551 | 6.34 |
+
+The noise-trained AE had lower MSE than PCA at all three bitrates. At 8 kbps the model trained without noise had the smallest error on this clean test.
+
+[Scores for each clip](results/eval_raw.csv) | [Average scores](results/eval_summary.csv) | [Reconstruction errors](results/test_regression.csv)
+
+## How we trained and tested it
+
+We split the 251 speakers in `train-clean-100` into 226 for training (90.6 hours) and 25 for validation (10 hours). Each batch had 16 random half-second crops. We varied the volume during training.
+
+The encoder uses six residual blocks with dilated 1D convolutions and 512 channels. The decoder uses another six blocks and combines overlapping frames to rebuild the waveform. The model has about 13.4 million parameters.
+
+| Target bitrate | Bits available per frame | AE values at 4 bits each | PCA components × bits each |
+|---|---:|---:|---:|
+| 4 kbps | 80 | 20 | 26 × 3 |
+| 8 kbps | 160 | 40 | 40 × 4 |
+| 16 kbps | 320 | 80 | 64 × 5 |
+
+For PCA we [tried different combinations](results/pca_allocation_search.json) and kept the one with the best validation SNR. At 4 kbps, 26 components use 78 of the 80 available bits.
+
+### Training curves
+
+We trained each model for 6,000 steps on a four-core laptop CPU. The four runs took about 130 minutes running in parallel. We used AdamW with a learning rate of 0.0005, a 500-step warmup and cosine decay.
+
+The [loss](aecodec/losses.py) was `1000 × MSE + multi-resolution STFT loss`. MSE compares audio samples. The STFT term compares the frequency content using four window sizes from 256 to 2,048 samples. We let gradients pass straight through rounding and bit flips so the encoder could still learn.
+
+![Training loss and validation SNR on clean audio and AWGN at 4 dB](results/figures/training_curves.png)
+
+We also tried [20 hours of speech from 69 speakers](results/v1_20h_69spk). Using the full dataset made little difference within 6,000 steps. The [Colab notebook](notebooks/colab_train.ipynb) is set up for a longer run with 768 channels and 40,000 steps. The results above are from the CPU runs.
+
+### What happens to the bits?
+
+During noisy training we randomly picked AWGN or Rayleigh fading for each clip with equal probability and sampled the channel SNR between 0 and 20 dB. At 0 dB, the expected bit error rate is about 7.9% for AWGN and 14.6% for Rayleigh fading.
+
+![Theoretical BPSK bit error rate for AWGN and Rayleigh fading](results/figures/ber_vs_snr.png)
+
+A few things matter when reading these results.
+
+- We simulated raw bit errors without extra error correction. A system that spends some of its bitrate on protecting the data could give different results.
+- Every MP3 bit went through the channel. For Opus we protected the setup headers and Ogg framing and only changed the audio payload. We measured each codec's delay on a clean decode before lining it up with the original.
+- At high error rates some decodes were mostly silence or short bursts of noise. Failed PESQ measurements get a score of 1.0 in [metrics.py](aecodec/metrics.py), so small differences near that score are hard to interpret.
 
 ## How to run it
 
@@ -76,23 +189,3 @@ python scripts/demo_audio.py
 ```
 
 For an interactive comparison, run `python demo.py` and press Enter to hear each version. On Linux it uses `aplay` from `alsa-utils`. If playback isn't available, open the WAV files directly.
-
-## What we found
-
-We tested each codec on the same 100 three-second clips. These are the average STOI scores at 8 kbps. Higher scores mean the speech is generally easier to understand.
-
-| Codec | No errors | AWGN 4 dB | Rayleigh 10 dB |
-|---|---:|---:|---:|
-| Autoencoder trained with noise | 0.76 | **0.75** | **0.73** |
-| Autoencoder trained without noise | 0.80 | 0.71 | 0.67 |
-| PCA | 0.69 | 0.58 | 0.54 |
-| MP3 | 0.86 | 0.05 | 0.03 |
-| Opus | **0.95** | 0.24 | 0.17 |
-
-Opus did best when there were no errors. At 4 dB with AWGN, its score dropped from 0.95 to 0.24. The autoencoder trained with noise went from 0.76 to 0.75.
-
-Training with noise did cost us some quality on a clean channel. You can see it in the first two rows. The model trained without noise scored higher on clean speech, but it lost more ground once bits started flipping.
-
-These tests simulate bit errors without extra error correction. For Opus we kept the headers and packet framing intact. MP3 starts at 8 kbps in our tests.
-
-The [full results](results/eval_summary.csv), [plots](results/figures) and [project report](report_final.pdf) cover the other bitrates and metrics.
