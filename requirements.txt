@@ -1,0 +1,11 @@
+torch>=2.2
+numpy
+scipy
+soundfile
+librosa
+scikit-learn
+matplotlib
+pesq          #needs a C compiler
+pystoi
+imageio-ffmpeg  #for mp3 and opus
+tqdm
