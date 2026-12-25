@@ -13,7 +13,7 @@ class MultiResSTFTLoss(nn.Module):
             self.register_buffer(f"win{n}", torch.hann_window(n), persistent=False)
 
     def _mag(self, x, n, hop):
-        #only the magnitude matters for this loss
+        #compare magnitudes and leave out phase
         X = torch.stft(x, n, hop, window=getattr(self, f"win{n}"), return_complex=True)
         return X.abs().clamp_min(self.eps)
 

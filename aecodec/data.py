@@ -12,7 +12,7 @@ def speaker_files(root):
     """Map speaker id -> sorted list of FLAC paths (LibriSpeech layout: spk/chapter/utt.flac)."""
     root = Path(root)
     spk = {}
-    #speaker id is two folders above the recording
+    #librispeech folders go speaker, chapter, recording
     for f in sorted(root.rglob("*.flac")):
         spk.setdefault(f.relative_to(root).parts[0], []).append(f)
     return spk

@@ -152,7 +152,7 @@ def find_lag(ref, dec, max_lag=4000):
     d = np.zeros(n + max_lag, np.float32)
     d[: min(len(dec), n + max_lag)] = dec[: n + max_lag]
     best, lag = -np.inf, 0
-    #keep the shift that lines up best with the original
+    #highest correlation gives us the codec delay in samples
     for L in range(0, max_lag + 1):
         v = float(np.dot(ref, d[L : L + n]))
         if v > best:

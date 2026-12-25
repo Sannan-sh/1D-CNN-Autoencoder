@@ -17,7 +17,7 @@ from aecodec.data import from_int16  # noqa: E402
 from aecodec.metrics import all_metrics, snr_db  # noqa: E402
 from aecodec.model import load_model  # noqa: E402
 
-G = {}  #shared by the forked workers
+G = {}  #workers inherit the test clips and codecs when they fork
 CH_ID = {"clean": 0, "awgn": 1, "rayleigh": 2}
 
 

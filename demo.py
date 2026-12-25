@@ -31,7 +31,7 @@ ae = load_model(ckpt) if ckpt.exists() else None
 pca = PCACodec.load("checkpoints/pca.npz", 8.0)
 x = sf.read("results/demo/clip0_original.wav", dtype="float32")[0]
 out = Path("results/live"); out.mkdir(parents=True, exist_ok=True)
-#measure codec delay before adding any noise
+#use the clean mp3 and opus clips to measure delay
 enc = {c: ff_encode(x, c, 8.0) for c in ("mp3", "opus")}
 lag = {c: find_lag(x, ff_decode(d, c)) for c, d in enc.items()}
 

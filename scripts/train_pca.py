@@ -50,7 +50,7 @@ def main():
         #work out how many bits fit in 20 ms
         bpf = int(round(kbps * 1000 / FRAME_RATE))
         best = None
-        #more bits per coefficient means fewer components fit
+        #try 3 to 10 bits per value and see how many components fit
         for b in range(3, 11):
             k = min(bpf // b, a.n_components)
             if k == 0:

@@ -131,7 +131,7 @@ def main():
                 #pick a random snr and channel for each clip
                 snr = torch.empty(B, device=device).uniform_(a.snr_min, a.snr_max)
                 ray = torch.rand(B, device=device) < a.p_rayleigh
-            #switch on rounding after the initial training phase
+            #start rounding after soft_frac of the training steps
             y = model(x, snr, ray, hard=step >= a.soft_frac * a.max_steps)
             loss, parts = crit(y, x)
             #clear the old gradients before backprop

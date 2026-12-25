@@ -33,7 +33,7 @@ COLS = [("clean", "clean", "None"), ("awgn", "8.0", "AEight"), ("awgn", "6.0", "
 
 
 def fmt(v, key):
-    #show a dash if theres no result for this setting
+    #use a dash for missing scores so they dont look like zeros
     if v is None:
         return "--"
     t = f"{v:.2f}" if key != "snr" else f"{v:.1f}"

@@ -1,7 +1,7 @@
 #!/bin/bash
 cd "$(dirname "$0")/.."
 PY=.venv/bin/python
-#check every 30 seconds for the training marker
+#wait for run_full_training.sh to write full_training.done
 while [ ! -f logs/full_training.done ]; do sleep 30; done
 #score the three bitrates and the clean-only model
 $PY scripts/evaluate.py --data data/processed_full --ae checkpoints/ae_4k.pt,checkpoints/ae_8k.pt,checkpoints/ae_16k.pt,checkpoints/ae_8k_nochan.pt --workers 8 > logs/evaluate.out 2>&1

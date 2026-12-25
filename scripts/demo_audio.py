@@ -64,7 +64,7 @@ def main():
             for m, y in outs.items():
                 y = np.clip(y, -1, 1)
                 sf.write(out / f"clip{ci}_{m}_{a.kbps:g}k_{cond_name(ch, snr)}.wav", y, SR)
-                #only plot the clean and 4 dB versions of clip 0
+                #compare clip 0 on a clean channel and awgn at 4 dB
                 if ci == 0 and (snr is None or snr == 4.0):
                     spec_rows.append((f"{m}, {cond_name(ch, snr)} (PESQ {pesq_wb(x, y):.2f})", y))
     spec_rows = [("Original", X[0])] + sorted(spec_rows, key=lambda r: ("noerrors" not in r[0], r[0]))

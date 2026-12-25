@@ -9,7 +9,7 @@ rm -f results/train_log_ae_*.csv
 for k in 4 8 16; do
   $PY scripts/train_ae.py --data $D --kbps $k --max-steps 6000 --max-minutes 150 --val-size 64 --threads 1 --workers 1 > logs/train_ae_${k}k.out 2>&1 &
 done
-#train another 8k model without channel noise for comparison
+#same 8 kbps model, this time with no bit flips
 $PY scripts/train_ae.py --data $D --kbps 8 --clean-frac 1.0 --max-steps 6000 --max-minutes 150 --val-size 64 --threads 1 --workers 1 --out checkpoints/ae_8k_nochan.pt > logs/train_ae_8k_nochan.out 2>&1 &
 #wait for all four runs before signalling the eval script
 wait

@@ -159,7 +159,7 @@ class SpeechAE(nn.Module):
         super().__init__()
         self.kbps = kbps
         self.bits = int(round(kbps * 1000 / FRAME_RATE))  #bits per frame
-        #at 8 kbps we get 160 bits per frame, enough for 40 four-bit values
+        #8 kbps gives us 160 bits per frame, so 40 values at 4 bits each
         assert self.bits % qbits == 0
         self.dims = self.bits // qbits
         self.quant = UniformQuantizer(qbits)

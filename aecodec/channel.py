@@ -22,7 +22,7 @@ def flip_mask(n_bits, snr_db, kind, rng):
     """Boolean mask of flipped bits for `n_bits` BPSK symbols. snr_db=None -> error-free."""
     if snr_db is None:
         return np.zeros(n_bits, bool)
-    #noise power depends on the energy per bit
+    #higher snr means less noise per bit
     sigma = math.sqrt(1.0 / (2 * 10 ** (snr_db / 10)))
     #awgn has fixed gain, rayleigh gets a new gain per bit
     if kind == "awgn":

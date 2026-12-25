@@ -58,7 +58,7 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    #split by speaker so validation uses unseen voices
+    #keep all recordings from one speaker in the same split
     spk = speaker_files(Path(a.raw) / "train-clean-100")
     skip = set(a.exclude.split(",")) - {""}
     speakers = sorted(s for s in spk if s not in skip)

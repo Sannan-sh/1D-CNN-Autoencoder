@@ -15,7 +15,7 @@ def snr_db(ref, est):
 
 def pesq_wb(ref, est):
     """Wideband PESQ (MOS-LQO, about 1.04-4.64). A failed/garbage signal scores the floor 1.0."""
-    #use the minimum score if pesq cant process the clip
+    #give failed decodes a pesq score of 1
     try:
         return float(_pesq(SR, ref.astype(np.float32), est.astype(np.float32), "wb"))
     except Exception:

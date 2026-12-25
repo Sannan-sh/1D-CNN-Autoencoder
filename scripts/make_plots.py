@@ -51,7 +51,7 @@ def series(rows, method, kbps, channel, metric):
 
 
 def snr_axis(ax):
-    #label the clean point separately from the snr values
+    #the last tick is the clean channel, not 24 dB
     ticks = [0, 4, 8, 12, 16, 20, CLEAN_X]
     ax.set_xticks(ticks, [str(t) for t in ticks[:-1]] + ["no\nerrors"])
     ax.axvspan(21.5, 26, color="#f4f4f4", zorder=0, lw=0)
