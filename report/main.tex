@@ -3,6 +3,7 @@
 \usepackage[T1]{fontenc}
 \usepackage{amsmath,amssymb}
 \usepackage{graphicx}
+\usepackage{eso-pic}
 \usepackage{booktabs}
 \usepackage{siunitx}
 \usepackage{tikz}
@@ -25,6 +26,11 @@
 Instructor: Sir Munadi Sial \quad Lab Engineer: Ma'am Quindeel Fatima}
 }
 
+\AddToShipoutPictureFG*{%
+  \AtPageUpperLeft{\raisebox{-30bp}{\makebox[\paperwidth][c]{%
+    \sffamily\normalsize\textbf{GITHUB LINK: }%
+    \href{https://github.com/Sannan-sh/1D-CNN-Autoencoder}{\textcolor{blue!55!black}{https://github.com/Sannan-sh/1D-CNN-Autoencoder}}}}}%
+}
 \maketitle
 
 \begin{abstract}
