@@ -22,6 +22,7 @@ CH_ID = {"clean": 0, "awgn": 1, "rayleigh": 2}
 
 
 def conditions(channels, snrs):
+    #include a clean reference before sweeping the snrs
     out = [("clean", None)]
     for ch in channels:
         out += [(ch, s) for s in snrs]
@@ -35,12 +36,14 @@ def sid(snr):
 
 def w_metrics(job):
     i, est = job
+    #compare each reconstruction with its original clip
     return all_metrics(G["X"][i], est)
 
 
 def w_pca(job):
     kbps, ch, snr, i = job
     codec = G["pca"][kbps]
+    #seed by bitrate, channel and clip so worker order doesnt matter
     rng = np.random.default_rng([1, int(kbps * 10), CH_ID[ch], sid(snr), i])
     y = codec.transmit(G["X"][i], snr, ch if ch != "clean" else "awgn", rng)
     return all_metrics(G["X"][i], y)
@@ -49,6 +52,7 @@ def w_pca(job):
 def w_ff_encode(job):
     codec, kbps, i = job
     x = G["X"][i]
+    #measure the delay once on the clean decode
     data = ff_encode(x, codec, kbps)
     lag = find_lag(x, ff_decode(data, codec))
     return data, lag, payload_kbps(data, codec, len(x) / 16000)
@@ -57,6 +61,7 @@ def w_ff_encode(job):
 def w_ff(job):
     codec, kbps, ch, snr, i = job
     data, lag, _ = G["enc"][(codec, kbps, i)]
+    #flip bits then remove the original codec delay
     rng = np.random.default_rng([2 + (codec == "opus"), int(kbps * 10), CH_ID[ch], sid(snr), i])
     rx = corrupt(data, codec, snr, ch, rng)
     y = align(ff_decode(rx, codec), lag, len(G["X"][i]))
@@ -82,9 +87,11 @@ def main():
     torch.set_num_threads(4)
     out = Path(a.out)
     out.mkdir(exist_ok=True)
+    #use the same test excerpts for every method
     X = from_int16(np.load(Path(a.data) / "test_eval.npy"))[: a.n_utts]
     G["X"] = X
     N = len(X)
+    #expand the requested channels and noise levels into test cases
     chans = [c for c in a.channels.split(",") if c]
     snrs = [float(s) for s in a.snrs.split(",")]
     conds = conditions(chans, snrs)
@@ -94,6 +101,7 @@ def main():
     raw = []
 
     def add(method, kbps, actual, ch, snr, results):
+        #keep one row per clip so we can check individual scores later
         for i, m in enumerate(results):
             raw.append(dict(method=method, kbps=kbps, actual_kbps=round(actual, 3), channel=ch,
                             snr_db="clean" if snr is None else snr, utt=i, **m))
@@ -101,28 +109,34 @@ def main():
     #run the model here, workers handle the metrics
     ae_models = []
     for path in [p for p in a.ae.split(",") if p]:
+        #skip checkpoints that havent been trained yet
         if not Path(path).exists():
             print(f"skip missing {path}")
             continue
         m = load_model(path)
+        #track the clean-only model separately
         name = "AE (no channel training)" if "nochan" in Path(path).stem else "AE"
         ae_models.append((name, m, path))
     with Pool(a.workers) as pool:
         for name, m, path in ae_models:
             t = time.time()
             with torch.no_grad():
+                #encode in small batches and reuse the bits for every channel
                 xt = torch.from_numpy(X).unsqueeze(1)
                 bits = torch.cat([m.encode(xt[j : j + 10]) for j in range(0, N, 10)])
                 for ch, snr in conds:
+                    #repeat the noise for a given channel and snr
                     g = torch.Generator().manual_seed(CH_ID[ch] * 10000 + sid(snr))
                     if snr is None:
                         rx = bits
                     else:
                         rx = bit_channel(bits, torch.full((N,), snr), torch.full((N,), ch == "rayleigh"), g)
+                    #decode the received bits before scoring each clip
                     y = torch.cat([m.decode(rx[j : j + 10]) for j in range(0, N, 10)]).squeeze(1).numpy()
                     add(name, m.kbps, m.kbps, ch, snr, pool.map(w_metrics, list(enumerate(y))))
             print(f"{name} {m.kbps:g} kbps done in {time.time() - t:.0f}s", flush=True)
 
+    #test each pca allocation on the same channel settings
     if Path(a.pca).exists():
         G["pca"] = {k: PCACodec.load(a.pca, k) for k in parse(a.pca_kbps)}
         with Pool(a.workers) as pool:
@@ -131,12 +145,14 @@ def main():
                     add("PCA", kbps, codec.kbps, ch, snr, pool.map(w_pca, [(kbps, ch, snr, i) for i in range(N)]))
                 print(f"PCA {kbps:g} kbps (k={codec.k}, {codec.bits} bits) done", flush=True)
 
+    #encode each mp3 and opus clip once
     ff = [("mp3", k) for k in parse(a.mp3_kbps)] + [("opus", k) for k in parse(a.opus_kbps)]
     enc_jobs = [(c, k, i) for c, k in ff for i in range(N)]
     with Pool(a.workers) as pool:
         G["enc"] = dict(zip(enc_jobs, pool.map(w_ff_encode, enc_jobs)))
     with Pool(a.workers) as pool:
         for codec, kbps in ff:
+            #measure the actual bitrate from the encoded clips
             actual = float(np.mean([G["enc"][(codec, kbps, i)][2] for i in range(N)]))
             for ch, snr in conds:
                 add(codec.upper() if codec == "mp3" else "Opus", kbps, actual, ch, snr,
@@ -144,10 +160,12 @@ def main():
             print(f"{codec} {kbps:g} kbps (actual payload {actual:.2f} kbps) done", flush=True)
 
     keys = ["pesq", "stoi", "snr", "mse", "rmse"]
+    #save individual results before averaging
     with open(out / "eval_raw.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(raw[0].keys()))
         w.writeheader()
         w.writerows(raw)
+    #group clips by codec, bitrate and channel settings
     groups = defaultdict(list)
     for r in raw:
         groups[(r["method"], r["kbps"], r["actual_kbps"], r["channel"], r["snr_db"])].append(r)
@@ -156,6 +174,7 @@ def main():
         w.writerow(["method", "kbps", "actual_kbps", "channel", "snr_db", "ber", "n"] +
                    [f"{k}_{s}" for k in keys for s in ("mean", "std")])
         for (meth, kb, act, ch, snr), rows in groups.items():
+            #put the expected bit error rate next to the measured scores
             ber = 0.0 if snr == "clean" else theoretical_ber(snr, ch)
             stats = [v for k in keys for v in (np.mean([r[k] for r in rows]), np.std([r[k] for r in rows]))]
             w.writerow([meth, kb, act, ch, snr, f"{ber:.3e}", len(rows)] + [f"{v:.6g}" for v in stats])
@@ -163,19 +182,23 @@ def main():
 
     #clean channel only for these
     T = np.load(Path(a.data) / "test.npy", mmap_mode="r")
+    #pick a repeatable sample of one second test clips
     idx = np.random.default_rng(0).choice(len(T), min(a.regression_segments, len(T)), replace=False)
     S = from_int16(np.asarray(T[np.sort(idx)]))
     rows = []
+    #reconstruct in batches to limit memory use
     for name, m, _ in ae_models:
         with torch.no_grad():
             st = torch.from_numpy(S).unsqueeze(1)
             Y = torch.cat([m(st[j : j + 32]) for j in range(0, len(S), 32)]).squeeze(1).numpy()
         rows.append((name, m.kbps, Y))
+    #use the same sample for pca
     for kbps, codec in G.get("pca", {}).items():
         rows.append(("PCA", kbps, np.stack([codec.transmit(s, None, "awgn", None) for s in S])))
     with open(out / "test_regression.csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["method", "kbps", "n_segments", "mse", "rmse", "snr_db"])
+        #calculate the error over all the selected samples
         for name, kb, Y in rows:
             Y = np.clip(Y, -1, 1)
             mse = float(np.mean((S - Y) ** 2))

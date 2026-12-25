@@ -18,6 +18,7 @@ from aecodec.data import from_int16  # noqa: E402
 from aecodec.metrics import pesq_wb  # noqa: E402
 from aecodec.model import load_model  # noqa: E402
 
+#use the same channel settings for each demo clip
 CONDS = [("clean", None), ("awgn", 8.0), ("awgn", 4.0), ("rayleigh", 10.0)]
 
 
@@ -33,37 +34,47 @@ def main():
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    #load the test clips and both models at the requested bitrate
     X = from_int16(np.load("data/processed/test_eval.npy"))
     ae = load_model(f"checkpoints/ae_{a.kbps:g}k.pt")
     pca = PCACodec.load("checkpoints/pca.npz", a.kbps)
     spec_rows = []
     for ci in [int(c) for c in a.clips.split(",")]:
+        #save the original for listening comparisons
         x = X[ci]
         sf.write(out / f"clip{ci}_original.wav", x, SR)
+        #measure the delay before corrupting the stream
         enc = {c: ff_encode(x, c, a.kbps) for c in ("mp3", "opus")}
         lag = {c: find_lag(x, ff_decode(d, c)) for c, d in enc.items()}
         for ch, snr in CONDS:
+            #seed both generators by clip so the demo is repeatable
             rng = np.random.default_rng(ci)
             g = torch.Generator().manual_seed(ci)
+            #pass the encoded symbols through the selected channel
             with torch.no_grad():
                 b = ae.encode(torch.from_numpy(x)[None, None])
                 if snr is not None:
                     b = bit_channel(b, torch.tensor([snr]), torch.tensor([ch == "rayleigh"]), g)
                 outs = {"AE": ae.decode(b)[0, 0].numpy()}
+            #run the baselines on the same clip
             outs["PCA"] = pca.transmit(x, snr, ch, rng)
             for c, d in enc.items():
                 outs["MP3" if c == "mp3" else "Opus"] = align(ff_decode(corrupt(d, c, snr, ch, rng), c), lag[c], len(x))
+            #keep samples in range before writing the wav files
             for m, y in outs.items():
                 y = np.clip(y, -1, 1)
                 sf.write(out / f"clip{ci}_{m}_{a.kbps:g}k_{cond_name(ch, snr)}.wav", y, SR)
+                #only plot the clean and 4 dB versions of clip 0
                 if ci == 0 and (snr is None or snr == 4.0):
                     spec_rows.append((f"{m}, {cond_name(ch, snr)} (PESQ {pesq_wb(x, y):.2f})", y))
     spec_rows = [("Original", X[0])] + sorted(spec_rows, key=lambda r: ("noerrors" not in r[0], r[0]))
     n = len(spec_rows)
     fig, axes = plt.subplots((n + 1) // 2, 2, figsize=(11, 1.9 * ((n + 1) // 2)), sharex=True, sharey=True)
+    #draw one spectrogram per recording
     for ax, (title, y) in zip(axes.flat, spec_rows):
         ax.specgram(y + 1e-9, NFFT=512, Fs=SR, noverlap=384, cmap="magma", vmin=-120, vmax=-20)
         ax.set_title(title, fontsize=9)
+    #hide unused panels in the last row
     for ax in axes.flat[n:]:
         ax.axis("off")
     for ax in axes[:, 0]:

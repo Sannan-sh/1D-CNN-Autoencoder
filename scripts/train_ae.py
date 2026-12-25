@@ -20,19 +20,25 @@ VAL_CONDITIONS = [("clean", None, False), ("awgn10", 10.0, False), ("awgn4", 4.0
 def validate(model, crit, val, device, batch=32):
     model.eval()
     res = {}
+    #test clean audio and each noisy channel separately
     for name, snr, ray in VAL_CONDITIONS:
+        #repeat the same noise on every validation run
         g = torch.Generator(device=device).manual_seed(123)
         losses, num, den = [], 0.0, 0.0
+        #run validation in batches to keep memory usage down
         for i in range(0, len(val), batch):
             x = val[i : i + batch].to(device)
             s = None if snr is None else torch.full((len(x),), snr, device=device)
             r = torch.full((len(x),), ray, dtype=torch.bool, device=device)
             y = model(x, s, r, generator=g)
+            #weight the last batch by its actual size
             losses.append(crit(y, x)[0].item() * len(x))
             num += (x ** 2).sum().item()
             den += ((x - y) ** 2).sum().item()
+        #get snr from the total signal and error energies
         res[f"loss_{name}"] = sum(losses) / len(val)
         res[f"snr_{name}"] = 10 * math.log10(num / max(den, 1e-12))
+    #average the losses across all four conditions
     res["loss_val"] = float(np.mean([res[f"loss_{n}"] for n, _, _ in VAL_CONDITIONS]))
     model.train()
     return res
@@ -64,36 +70,46 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
+    #crops need to contain whole frames
     assert a.crop % 320 == 0
 
+    #fix the seeds so we can repeat a run
     torch.manual_seed(a.seed)
     np.random.seed(a.seed)
     if a.threads:
         torch.set_num_threads(a.threads)
+    #use the gpu if available
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tag = f"{a.kbps:g}k"
+    #give each checkpoint its own training log
     out = Path(a.out or f"checkpoints/ae_{tag}.pt")
     out.parent.mkdir(parents=True, exist_ok=True)
     Path("results").mkdir(exist_ok=True)
     log_path = Path(f"results/train_log_{out.stem}.csv")
 
+    #shuffle the training clips and take random crops
     ds = SegmentDataset(Path(a.data) / "train.npy", crop=a.crop, train=True)
     dl = torch.utils.data.DataLoader(ds, batch_size=a.batch, shuffle=True, drop_last=True,
                                      num_workers=a.workers, persistent_workers=a.workers > 0)
+    #use the same validation subset at every checkpoint
     vraw = np.load(Path(a.data) / "val.npy", mmap_mode="r")
     vidx = np.random.RandomState(0).choice(len(vraw), min(a.val_size, len(vraw)), replace=False)
     val = torch.from_numpy(from_int16(np.asarray(vraw[np.sort(vidx)]))).unsqueeze(1)
 
+    #frame takes one channel width, deep takes one per stage
     channels = a.channels or ("512" if a.arch == "frame" else "16,32,64,128,256")
     model = SpeechAE(a.kbps, tuple(int(c) for c in channels.split(",")), a.arch, a.qbits).to(device)
     n_params = sum(p.numel() for p in model.parameters())
     print(f"device={device} bitrate={a.kbps} kbps ({model.dims} dims x {a.qbits} bits = {model.bits} bits/frame) params={n_params / 1e6:.2f}M "
           f"train segments={len(ds)}", flush=True)
+    #combine waveform and spectral loss for training
     crit = CodecLoss(a.mse_weight).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, betas=(0.8, 0.99), weight_decay=1e-5)
+    #warm up over 500 steps then decay towards 5% of the starting rate
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / 500) * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * min(s, a.max_steps) / a.max_steps))))
 
+    #log the loss and snr for each validation condition
     fields = ["step", "minutes", "lr", "train_loss", "train_mse", "train_stft", "loss_val"] + \
              [f"{k}_{n}" for n, _, _ in VAL_CONDITIONS for k in ("loss", "snr")]
     with open(log_path, "w", newline="") as f:
@@ -103,6 +119,7 @@ def main():
     run = {"loss": [], "mse": [], "stft": []}
     model.train()
     done = False
+    #keep looping over the data until we hit either limit
     while not done:
         for x in dl:
             x = x.to(device)
@@ -111,29 +128,38 @@ def main():
             if step < a.clean_frac * a.max_steps:
                 snr, ray = None, None
             else:
+                #pick a random snr and channel for each clip
                 snr = torch.empty(B, device=device).uniform_(a.snr_min, a.snr_max)
                 ray = torch.rand(B, device=device) < a.p_rayleigh
+            #switch on rounding after the initial training phase
             y = model(x, snr, ray, hard=step >= a.soft_frac * a.max_steps)
             loss, parts = crit(y, x)
+            #clear the old gradients before backprop
             opt.zero_grad(set_to_none=True)
             loss.backward()
+            #clip large gradients before updating the weights
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             sched.step()
             step += 1
             run["loss"].append(loss.item()); run["mse"].append(parts["mse"]); run["stft"].append(parts["stft"])
 
+            #stop on time or step count, whichever comes first
             minutes = (time.time() - t0) / 60
             done = step >= a.max_steps or minutes >= a.max_minutes
+            #always validate on the last step too
             if step % a.val_every == 0 or done:
                 v = validate(model, crit, val, device)
+                #average the training losses since the last check
                 row = dict(step=step, minutes=round(minutes, 2), lr=sched.get_last_lr()[0],
                            train_loss=np.mean(run["loss"]), train_mse=np.mean(run["mse"]),
                            train_stft=np.mean(run["stft"]), **v)
                 run = {k: [] for k in run}
                 with open(log_path, "a", newline="") as f:
                     csv.writer(f).writerow([row[k] for k in fields])
+                #wait for noisy training before picking the best model
                 noisy_phase = step >= a.clean_frac * a.max_steps
+                #the clean-only run uses just the clean loss
                 score = v["loss_clean"] if a.clean_frac >= 1 else v["loss_val"]
                 if score < best and (noisy_phase or a.clean_frac >= 1):
                     best = score

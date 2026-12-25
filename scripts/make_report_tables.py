@@ -9,12 +9,14 @@ FIG = Path("report/figures")
 
 def load():
     rows = list(csv.DictReader(open(RES / "eval_summary.csv")))
+    #convert bitrates to numbers before matching rows
     for r in rows:
         r["kbps"] = float(r["kbps"])
     return rows
 
 
 def get(rows, method, kbps, channel, snr, key):
+    #find the score for this codec and channel setting
     for r in rows:
         if r["method"] == method and r["kbps"] == kbps and r["snr_db"] == snr and \
                 (snr == "clean" or r["channel"] == channel):
@@ -31,6 +33,7 @@ COLS = [("clean", "clean", "None"), ("awgn", "8.0", "AEight"), ("awgn", "6.0", "
 
 
 def fmt(v, key):
+    #show a dash if theres no result for this setting
     if v is None:
         return "--"
     t = f"{v:.2f}" if key != "snr" else f"{v:.1f}"
@@ -41,16 +44,19 @@ def table_vs_channel(rows, key, caption, label):
     head = " & ".join(["Method", "No err.", "AWGN 8", "AWGN 6", "AWGN 4", "AWGN 0", "Ray. 15", "Ray. 10", "Ray. 0"])
     lines = [r"\begin{table*}[t]", r"\centering", rf"\caption{{{caption}}}", rf"\label{{{label}}}",
              r"\begin{tabular}{l" + "c" * len(COLS) + "}", r"\toprule", head + r" \\", r"\midrule"]
+    #compare the methods at 8 kbps
     for m, name in METHODS_8:
         vals = [get(rows, m, 8.0, c, s, key) for c, s, _ in COLS]
         lines.append(" & ".join([name] + [fmt(v, key) for v in vals]) + r" \\")
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{table*}"]
+    #find the best score separately for each column
     best = {}
     for j, (c, s, _) in enumerate(COLS):
         vals = [(get(rows, m, 8.0, c, s, key) or -1e9, m) for m, _ in METHODS_8]
         best[j] = max(vals)[1]
     out = list(lines)
     body_start = lines.index(r"\midrule") + 1
+    #bold the winning cells in the latex table
     for i, (m, name) in enumerate(METHODS_8):
         cells = lines[body_start + i].rstrip(r" \\").split(" & ")
         for j in range(len(COLS)):
@@ -65,9 +71,11 @@ def table_clean_bitrates(rows):
              r"\caption{Quality on an error-free channel (mean of 100 test excerpts).}",
              r"\label{tab:clean}", r"\begin{tabular}{lcccc}", r"\toprule",
              r"Method & kbps & PESQ & STOI & SNR (dB) \\", r"\midrule"]
+    #compare clean speech at all three bitrates
     for m in ["AE", "PCA", "MP3", "Opus"]:
         for kb in [4.0, 8.0, 16.0]:
             p = get(rows, m, kb, "clean", "clean", "pesq")
+            #skip combinations we didnt test
             if p is None:
                 continue
             lines.append(f"{m} & {kb:g} & {p:.2f} & {get(rows, m, kb, 'clean', 'clean', 'stoi'):.2f} & "
@@ -79,6 +87,7 @@ def table_clean_bitrates(rows):
 
 
 def table_regression():
+    #read the sample level errors from the separate test run
     rows = list(csv.DictReader(open(RES / "test_regression.csv")))
     lines = [r"\begin{table}[t]", r"\centering",
              r"\caption{Regression metrics on 2{,}000 one-second test segments, error-free channel.}",
@@ -97,12 +106,14 @@ def numbers(rows):
     def n(name, v, d=2):
         return rf"\newcommand{{\{name}}}{{{v:.{d}f}}}".replace("{-", "{$-$")
     L = []
+    #give each score a latex command so the text stays in sync
     for m, tag in [("AE", "AE"), ("AE (no channel training)", "NC"), ("PCA", "PCA"), ("MP3", "MPthree"), ("Opus", "Opus")]:
         for c, s, ctag in COLS:
             for key, ktag, d in [("stoi", "Stoi", 2), ("pesq", "Pesq", 2), ("snr", "Snr", 1)]:
                 v = get(rows, m, 8.0, c, s, key)
                 if v is not None:
                     L.append(n(f"{tag}{ktag}{ctag}", v, d))
+    #also pull the clean 16 kbps scores for the report
     for m, tag in [("Opus", "Opus"), ("AE", "AE"), ("MP3", "MPthree"), ("PCA", "PCA")]:
         v = get(rows, m, 16.0, "clean", "clean", "pesq")
         if v is not None:
@@ -113,6 +124,7 @@ def numbers(rows):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     FIG.mkdir(parents=True, exist_ok=True)
+    #build all the tables from the latest results
     rows = load()
     (OUT / "stoi8.tex").write_text(table_vs_channel(
         rows, "stoi", "STOI at 8~kbps versus channel (Eb/N0 in dB). Bold: best per column.", "tab:stoi8"))
@@ -123,6 +135,7 @@ def main():
     (OUT / "clean.tex").write_text(table_clean_bitrates(rows))
     (OUT / "regression.tex").write_text(table_regression())
     (OUT / "numbers.tex").write_text(numbers(rows))
+    #copy the plots into the report folder
     for f in (RES / "figures").glob("*.png"):
         shutil.copy(f, FIG / f.name)
     print("wrote", sorted(p.name for p in OUT.iterdir()), "and", len(list(FIG.iterdir())), "figures")

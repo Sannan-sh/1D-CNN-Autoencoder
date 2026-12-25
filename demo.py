@@ -14,6 +14,7 @@ from pystoi import stoi
 
 
 def play(path):
+    #use the audio player available on this os
     if platform.system() == "Windows":
         import winsound
         winsound.PlaySound(str(path), winsound.SND_FILENAME)
@@ -22,6 +23,7 @@ def play(path):
         subprocess.run(cmd + [str(path)])
 
 
+#still run the other codecs if the ae weights are missing
 ckpt = Path("checkpoints/ae_8k.pt")
 if not ckpt.exists():
     print("checkpoints/ae_8k.pt not found: running PCA, MP3 and Opus only")
@@ -29,12 +31,15 @@ ae = load_model(ckpt) if ckpt.exists() else None
 pca = PCACodec.load("checkpoints/pca.npz", 8.0)
 x = sf.read("results/demo/clip0_original.wav", dtype="float32")[0]
 out = Path("results/live"); out.mkdir(parents=True, exist_ok=True)
+#measure codec delay before adding any noise
 enc = {c: ff_encode(x, c, 8.0) for c in ("mp3", "opus")}
 lag = {c: find_lag(x, ff_decode(d, c)) for c, d in enc.items()}
 
+#play the original first for comparison
 print("\nPlaying ORIGINAL speech (16 kHz)...")
 play("results/demo/clip0_original.wav")
 
+#try the same clip with and without channel errors
 for title, ch, snr in [("No channel errors", "clean", None),
                        ("AWGN channel, 4 dB", "awgn", 4.0),
                        ("Rayleigh fading, 10 dB", "rayleigh", 10.0)]:
@@ -43,6 +48,7 @@ for title, ch, snr in [("No channel errors", "clean", None),
     print(f"{'codec':<16}{'STOI':>6}{'PESQ':>7}")
     rng = np.random.default_rng(0)
     outs = {}
+    #send the encoded bits through the channel before decoding
     if ae:
         with torch.no_grad():
             b = ae.encode(torch.from_numpy(x)[None, None])
@@ -50,13 +56,16 @@ for title, ch, snr in [("No channel errors", "clean", None),
                 b = bit_channel(b, torch.tensor([snr]), torch.tensor([ch == "rayleigh"]),
                                 torch.Generator().manual_seed(0))
             outs["Autoencoder"] = ae.decode(b)[0, 0].numpy()
+    #line up the baselines with the original clip
     outs["PCA"] = pca.transmit(x, snr, ch, rng)
     for c, name in (("mp3", "MP3"), ("opus", "Opus")):
         outs[name] = align(ff_decode(corrupt(enc[c], c, snr, ch, rng), c), lag[c], len(x))
+    #save each version so we can listen to it again
     for name, y in outs.items():
         y = np.clip(y, -1, 1)
         path = out / f"{name}_{ch}.wav"
         sf.write(path, y, SR)
+        #keep the demo running even if pesq fails
         try:
             p = f"{pesq_wb(x, y):.2f}"
         except Exception:

@@ -12,6 +12,7 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aecodec.channel import theoretical_ber  # noqa: E402
 
+#keep each codec easy to spot across plots
 STYLE = {
     "AE": dict(color="#257de0", marker="o"),
     "Opus": dict(color="#f47230", marker="s"),
@@ -33,6 +34,7 @@ plt.rcParams.update({
 
 def load_summary(path):
     rows = list(csv.DictReader(open(path)))
+    #turn the csv values into numbers and place clean at the far right
     for r in rows:
         r["kbps"] = float(r["kbps"])
         r["x"] = CLEAN_X if r["snr_db"] == "clean" else float(r["snr_db"])
@@ -42,12 +44,14 @@ def load_summary(path):
 
 
 def series(rows, method, kbps, channel, metric):
+    #include the clean point on both channel curves
     pts = sorted((r["x"], r[metric]) for r in rows if r["method"] == method and r["kbps"] == kbps
                  and (r["channel"] == channel or r["channel"] == "clean"))
     return np.array(pts) if pts else None
 
 
 def snr_axis(ax):
+    #label the clean point separately from the snr values
     ticks = [0, 4, 8, 12, 16, 20, CLEAN_X]
     ax.set_xticks(ticks, [str(t) for t in ticks[:-1]] + ["no\nerrors"])
     ax.axvspan(21.5, 26, color="#f4f4f4", zorder=0, lw=0)
@@ -60,6 +64,7 @@ def fig_vs_snr(rows, kbps, out):
     if "MP3" not in methods and kbps < 8 and any(r["method"] == "MP3" and r["kbps"] == 8 for r in rows):
         extra.append(("MP3", 8.0))
     fig, axes = plt.subplots(len(METRICS), 2, figsize=(10, 9.5), sharex=True)
+    #one column per channel and one row per metric
     for col, ch in enumerate(["awgn", "rayleigh"]):
         for row, (mk, label) in enumerate(METRICS):
             ax = axes[row, col]
@@ -67,6 +72,7 @@ def fig_vs_snr(rows, kbps, out):
                 s = series(rows, m, kb, ch, mk)
                 if s is None:
                     continue
+                #show the actual bitrate when we use a fallback
                 name = m if kb == kbps else f"{m} ({kb:g} kbps)"
                 st = dict(STYLE[m])
                 if kb != kbps:
@@ -79,6 +85,7 @@ def fig_vs_snr(rows, kbps, out):
                 ax.set_title(f"{'AWGN' if ch == 'awgn' else 'Rayleigh fading'} channel", color=TEXT)
             if row == len(METRICS) - 1:
                 ax.set_xlabel("Channel SNR, Eb/N0 (dB)")
+    #match the y limits so both channels are easy to compare
     for row in range(len(METRICS)):
         lo = min(a.get_ylim()[0] for a in axes[row]); hi = max(a.get_ylim()[1] for a in axes[row])
         for a in axes[row]:
@@ -92,9 +99,11 @@ def fig_vs_snr(rows, kbps, out):
 
 def fig_vs_bitrate(rows, out):
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
+    #hold the channel fixed while varying bitrate
     conds = [("clean", "clean", "Error-free channel"), ("awgn", "8.0", "AWGN, 8 dB"), ("rayleigh", "12.0", "Rayleigh, 12 dB")]
     for ax, (ch, snr, title) in zip(axes, conds):
         for m, st in STYLE.items():
+            #sort by bitrate before joining the points
             pts = sorted((r["kbps"], r["pesq"]) for r in rows if r["method"] == m and r["channel"] == ch
                          and r["snr_db"] == snr)
             if pts:
@@ -114,6 +123,7 @@ def fig_vs_bitrate(rows, out):
 
 
 def fig_training(out):
+    #read one training log per run
     logs = sorted(Path("results").glob("train_log_*.csv"))
     if not logs:
         return
@@ -126,6 +136,7 @@ def fig_training(out):
             continue
         step = [int(r["step"]) for r in d]
         c = colors.get(name, "#6a4ce2")
+        #plot loss alongside clean and noisy validation snr
         axes[0].plot(step, [float(r["train_loss"]) for r in d], color=c, label=name)
         axes[1].plot(step, [float(r["snr_clean"]) for r in d], color=c, label=f"{name} (no errors)")
         axes[1].plot(step, [float(r["snr_awgn4"]) for r in d], color=c, linestyle=":", label=f"{name} (AWGN 4 dB)")
@@ -141,6 +152,7 @@ def fig_training(out):
 
 
 def fig_ber(out):
+    #compare the theoretical bit error rates across the snr range
     s = np.linspace(0, 20, 81)
     fig, ax = plt.subplots(figsize=(5.5, 3.6))
     ax.semilogy(s, [theoretical_ber(v, "awgn") for v in s], color="#257de0", label="AWGN")
@@ -158,6 +170,7 @@ def main():
     fig_dir.mkdir(parents=True, exist_ok=True)
     fig_training(fig_dir / "training_curves.png")
     fig_ber(fig_dir / "ber_vs_snr.png")
+    #the codec plots need the evaluation results
     summ = Path("results/eval_summary.csv")
     if summ.exists():
         rows = load_summary(summ)
